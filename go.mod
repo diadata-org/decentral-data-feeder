@@ -1,8 +1,6 @@
 module github.com/diadata-org/decentral-data-feeder
 
-go 1.23.0
-
-toolchain go1.23.4
+go 1.26.11
 
 require (
 	github.com/diadata-org/lumina-library v1.0.5-rc1
