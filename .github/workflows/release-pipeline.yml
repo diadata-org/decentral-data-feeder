@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Get Release Tag
         run: |
@@ -66,7 +68,7 @@ jobs:
             diadata/decentralized-data-feeder:${{ env.SEMVER_TAG }}
             ${{ !contains(env.SEMVER_TAG, '-') && 'diadata/decentralized-data-feeder:latest' || '' }}
           cache-from: type=registry,ref=diadata/decentralized-data-feeder:buildcache
-          cache-to: type=registry,ref=diadata/decentralized-data-feeder:buildcache,mode=max
+          cache-to: type=registry,ref=diadata/decentralized-data-feeder:buildcache,mode=min
 
       - name: Logout
         run: docker logout
