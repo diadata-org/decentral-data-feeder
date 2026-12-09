@@ -49,6 +49,7 @@ jobs:
   build-and-deploy:
     needs: lint
     runs-on: ubuntu-latest
+    environment: lumina-infra-testnet
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
