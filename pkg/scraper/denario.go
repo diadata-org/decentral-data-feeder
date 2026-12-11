@@ -77,7 +77,7 @@ func NewDenarioScraper() *DenarioScraper {
 		priceURL:           utils.Getenv("DENARIO_PRICE_URL", DENARIO_DEFAULT_PRICE_URL),
 		reserveURL:         utils.Getenv("DENARIO_RESERVE_URL", DENARIO_DEFAULT_RESERVE_URL),
 		priceAuthKey:       utils.Getenv("DENARIO_AUTH_KEY", ""),
-		reserveAuthKey:     utils.Getenv("DENARIO_RESERVE_AUTH_KEY", ""),
+		reserveAuthKey:     utils.Getenv("DENARIO_RESERVE_AUTH_KEY", utils.Getenv("DENARIO_AUTH_KEY", "")),
 		httpClient:         &http.Client{Timeout: denarioRequestTimeout},
 		updateTicker:       utils.NewPollTicker(time.Duration(updateSecs) * time.Second),
 		configUpdateTicker: time.NewTicker(time.Duration(configUpdateSeconds) * time.Second),
