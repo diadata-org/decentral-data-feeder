@@ -13,14 +13,21 @@ import (
 	"github.com/diadata-org/decentral-data-feeder/pkg/models"
 )
 
-const testDenarioAuthKey = "test-token"
+const (
+	testDenarioPriceAuthKey   = "test-price-token"
+	testDenarioReserveAuthKey = "test-reserve-token"
+)
 
 // Serves @responses by request path and, like the real API, answers 401 to
-// requests without the token.
+// requests without the token of the respective endpoint.
 func fakeDenarioAPI(t *testing.T, responses map[string]string) *httptest.Server {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-AUTH-TOKEN") != testDenarioAuthKey {
+		wantToken := testDenarioPriceAuthKey
+		if strings.HasPrefix(r.URL.Path, "/reserve/") {
+			wantToken = testDenarioReserveAuthKey
+		}
+		if r.Header.Get("X-AUTH-TOKEN") != wantToken {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(`{"errorMessage":"No API token provided"}`))
 			return
@@ -38,15 +45,16 @@ func fakeDenarioAPI(t *testing.T, responses map[string]string) *httptest.Server 
 
 // Builds a scraper against @server without starting its loops. The data
 // channel is buffered, so UpdateValues does not block without an updater.
-func testDenarioScraper(server *httptest.Server, authKey string, prices, reserves []string) *DenarioScraper {
+func testDenarioScraper(server *httptest.Server, prices, reserves []string) *DenarioScraper {
 	return &DenarioScraper{
-		priceURL:    server.URL + "/price",
-		reserveURL:  server.URL + "/reserve",
-		authKey:     authKey,
-		httpClient:  server.Client(),
-		prices:      prices,
-		reserves:    reserves,
-		dataChannel: make(chan []byte, len(prices)+len(reserves)),
+		priceURL:       server.URL + "/price",
+		reserveURL:     server.URL + "/reserve",
+		priceAuthKey:   testDenarioPriceAuthKey,
+		reserveAuthKey: testDenarioReserveAuthKey,
+		httpClient:     server.Client(),
+		prices:         prices,
+		reserves:       reserves,
+		dataChannel:    make(chan []byte, len(prices)+len(reserves)),
 	}
 }
 
@@ -95,7 +103,7 @@ func TestDenarioUpdateValuesSendsPricesAndReserves(t *testing.T) {
 		"/price/silvercoin/latest/USD": `{"priceAsk":"74.3732","priceBid":"71.1","currency":"USD","priceDate":"2026-09-18T04:34:05+02:00"}`,
 		"/reserve/goldcoins":           `{"date":"2026-09-18T04:34:29+02:00","amountOunces":"46.30234"}`,
 	})
-	scraper := testDenarioScraper(server, testDenarioAuthKey,
+	scraper := testDenarioScraper(server,
 		[]string{"goldcoin/latest/CHF", "silvercoin/latest/USD"},
 		[]string{"goldcoins"},
 	)
@@ -132,7 +140,7 @@ func TestDenarioSkipsStaleValues(t *testing.T) {
 		"/price/goldcoin/latest/CHF": `{"priceAsk":"3796.19812","priceDate":"` + fresh.Format(time.RFC3339) + `"}`,
 		"/price/goldcoin/latest/USD": `{"priceAsk":"4612.03927","priceDate":"` + stale.Format(time.RFC3339) + `"}`,
 	})
-	scraper := testDenarioScraper(server, testDenarioAuthKey,
+	scraper := testDenarioScraper(server,
 		[]string{"goldcoin/latest/CHF", "goldcoin/latest/USD"}, nil)
 	scraper.maxValueAge = 30 * time.Minute
 
@@ -156,7 +164,7 @@ func TestDenarioKeepsOldValuesWithoutAgeLimit(t *testing.T) {
 		// No timestamp at all, e.g. if the API changes shape.
 		"/reserve/goldcoins": `{"amountOunces":"46.30234"}`,
 	})
-	scraper := testDenarioScraper(server, testDenarioAuthKey,
+	scraper := testDenarioScraper(server,
 		[]string{"goldcoin/latest/CHF"}, []string{"goldcoins"})
 
 	if err := scraper.UpdateValues(); err != nil {
@@ -180,7 +188,7 @@ func TestDenarioUpdateValuesSkipsFailingAssets(t *testing.T) {
 		"/price/goldcoin/latest/EUR": `{"priceBid": 2900.5}`,
 		"/reserve/silvercoins":       `<html>Bad Gateway</html>`,
 	})
-	scraper := testDenarioScraper(server, testDenarioAuthKey,
+	scraper := testDenarioScraper(server,
 		// silvercoin/latest/CHF is not served and answers 404.
 		[]string{"goldcoin/latest/CHF", "goldcoin/latest/USD", "goldcoin/latest/EUR", "silvercoin/latest/CHF"},
 		[]string{"silvercoins"},
@@ -203,13 +211,32 @@ func TestDenarioUpdateValuesErrorsWithoutValues(t *testing.T) {
 		"/price/goldcoin/latest/CHF": `{"priceAsk": 3120.55}`,
 		"/reserve/goldcoins":         `{"amountOunces": 1520.25}`,
 	})
-	scraper := testDenarioScraper(server, "wrong-token", []string{"goldcoin/latest/CHF"}, []string{"goldcoins"})
+	scraper := testDenarioScraper(server, []string{"goldcoin/latest/CHF"}, []string{"goldcoins"})
+	scraper.priceAuthKey = "wrong-token"
+	scraper.reserveAuthKey = "wrong-token"
 
 	if err := scraper.UpdateValues(); err == nil {
 		t.Error("UpdateValues returned no error although every request was rejected")
 	}
 	if n := len(scraper.dataChannel); n != 0 {
 		t.Errorf("sent %d quotes, want none", n)
+	}
+}
+
+// Each endpoint must get its own token: with the keys swapped, both APIs reject every request.
+func TestDenarioUsesSeparateAuthKeys(t *testing.T) {
+	server := fakeDenarioAPI(t, map[string]string{
+		"/price/goldcoin/latest/CHF": `{"priceAsk": 3120.55}`,
+		"/reserve/goldcoins":         `{"amountOunces": 1520.25}`,
+	})
+	scraper := testDenarioScraper(server, []string{"goldcoin/latest/CHF"}, []string{"goldcoins"})
+	scraper.priceAuthKey, scraper.reserveAuthKey = scraper.reserveAuthKey, scraper.priceAuthKey
+
+	if err := scraper.UpdateValues(); err == nil {
+		t.Error("UpdateValues returned no error although the keys were swapped")
+	}
+	if n := len(scraper.dataChannel); n != 0 {
+		t.Errorf("sent %d quotes with swapped keys, want none", n)
 	}
 }
 
@@ -230,23 +257,27 @@ func TestDenarioConfigFile(t *testing.T) {
 	}
 }
 
-// Checks the configured assets against the real API. Requires a Denario API token:
+// Checks the configured assets against the real API. Requires the Denario API tokens:
 //
-//	DENARIO_AUTH_KEY=... go test ./pkg/scraper/ -run TestDenarioLiveAPI -v -count=1
+//	DENARIO_AUTH_KEY=... DENARIO_RESERVE_AUTH_KEY=... go test ./pkg/scraper/ -run TestDenarioLiveAPI -v -count=1
 func TestDenarioLiveAPI(t *testing.T) {
-	authKey := os.Getenv("DENARIO_AUTH_KEY")
-	if authKey == "" {
-		t.Skip("DENARIO_AUTH_KEY not set")
+	priceAuthKey := os.Getenv("DENARIO_AUTH_KEY")
+	reserveAuthKey := os.Getenv("DENARIO_RESERVE_AUTH_KEY")
+	if priceAuthKey == "" || reserveAuthKey == "" {
+		t.Skip("DENARIO_AUTH_KEY or DENARIO_RESERVE_AUTH_KEY not set")
 	}
 
 	c := readDenarioConfigFile(t)
 	scraper := &DenarioScraper{
-		authKey:    authKey,
-		httpClient: &http.Client{Timeout: denarioRequestTimeout},
+		priceURL:       DENARIO_DEFAULT_PRICE_URL,
+		reserveURL:     DENARIO_DEFAULT_RESERVE_URL,
+		priceAuthKey:   priceAuthKey,
+		reserveAuthKey: reserveAuthKey,
+		httpClient:     &http.Client{Timeout: denarioRequestTimeout},
 	}
 
 	for _, asset := range c.Prices {
-		value, valueTime, err := scraper.getValue(scraper.priceURL+"/"+asset, DENARIO_PRICE_FIELD, DENARIO_PRICE_TIME_FIELD)
+		value, valueTime, err := scraper.getValue(scraper.priceURL+"/"+asset, scraper.priceAuthKey, DENARIO_PRICE_FIELD, DENARIO_PRICE_TIME_FIELD)
 		if err != nil {
 			t.Errorf("price %s: %v", asset, err)
 			continue
@@ -254,7 +285,7 @@ func TestDenarioLiveAPI(t *testing.T) {
 		t.Logf("price %s = %v (%s, %v old)", asset, value, valueTime.Format(time.RFC3339), time.Since(valueTime).Truncate(time.Second))
 	}
 	for _, asset := range c.Reserves {
-		value, valueTime, err := scraper.getValue(scraper.reserveURL+"/"+asset, DENARIO_RESERVE_FIELD, DENARIO_RESERVE_TIME_FIELD)
+		value, valueTime, err := scraper.getValue(scraper.reserveURL+"/"+asset, scraper.reserveAuthKey, DENARIO_RESERVE_FIELD, DENARIO_RESERVE_TIME_FIELD)
 		if err != nil {
 			t.Errorf("reserve %s: %v", asset, err)
 			continue

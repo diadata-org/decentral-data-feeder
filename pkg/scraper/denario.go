@@ -22,6 +22,9 @@ const (
 	DENARIO_RESERVE_FIELD      = "amountOunces"
 	DENARIO_RESERVE_TIME_FIELD = "date"
 
+	DENARIO_DEFAULT_PRICE_URL   = "https://price.denario.swiss/api"
+	DENARIO_DEFAULT_RESERVE_URL = "https://reserve.denario.swiss/api"
+
 	denarioRequestTimeout = 10 * time.Second
 
 	DenarioPrice   dataType = "Price"
@@ -38,7 +41,8 @@ type DenarioQuote struct {
 type DenarioScraper struct {
 	priceURL           string
 	reserveURL         string
-	authKey            string
+	priceAuthKey       string
+	reserveAuthKey     string
 	httpClient         *http.Client
 	assetsMu           sync.RWMutex
 	prices             []string
@@ -70,9 +74,10 @@ func NewDenarioScraper() *DenarioScraper {
 	}
 
 	scraper := &DenarioScraper{
-		priceURL:           utils.Getenv("DENARIO_PRICE_URL", "https://price.denario.swiss/api"),
-		reserveURL:         utils.Getenv("DENARIO_RESERVE_URL", "https://reserve.denario.swiss/api"),
-		authKey:            utils.Getenv("DENARIO_AUTH_KEY", ""),
+		priceURL:           utils.Getenv("DENARIO_PRICE_URL", DENARIO_DEFAULT_PRICE_URL),
+		reserveURL:         utils.Getenv("DENARIO_RESERVE_URL", DENARIO_DEFAULT_RESERVE_URL),
+		priceAuthKey:       utils.Getenv("DENARIO_AUTH_KEY", ""),
+		reserveAuthKey:     utils.Getenv("DENARIO_RESERVE_AUTH_KEY", ""),
 		httpClient:         &http.Client{Timeout: denarioRequestTimeout},
 		updateTicker:       utils.NewPollTicker(time.Duration(updateSecs) * time.Second),
 		configUpdateTicker: time.NewTicker(time.Duration(configUpdateSeconds) * time.Second),
@@ -82,8 +87,12 @@ func NewDenarioScraper() *DenarioScraper {
 	scraper.dataChannel = make(chan []byte)
 	scraper.updateDoneChannel = make(chan bool)
 
-	if scraper.authKey == "" {
+	// The price and reserve APIs take different tokens.
+	if scraper.priceAuthKey == "" {
 		log.Fatal("DENARIO_AUTH_KEY is not set.")
+	}
+	if scraper.reserveAuthKey == "" {
+		log.Fatal("DENARIO_RESERVE_AUTH_KEY is not set.")
 	}
 
 	err = scraper.updateConfig(DENARIO_CONFIG_PATH)
@@ -133,17 +142,17 @@ func (scraper *DenarioScraper) UpdateValues() error {
 	log.Info("update values for Denario.............")
 	prices, reserves := scraper.getAssets()
 
-	sent := scraper.sendValues(scraper.priceURL, prices, DENARIO_PRICE_FIELD, DENARIO_PRICE_TIME_FIELD, DenarioPrice)
-	sent += scraper.sendValues(scraper.reserveURL, reserves, DENARIO_RESERVE_FIELD, DENARIO_RESERVE_TIME_FIELD, DenarioReserve)
+	sent := scraper.sendValues(scraper.priceURL, scraper.priceAuthKey, prices, DENARIO_PRICE_FIELD, DENARIO_PRICE_TIME_FIELD, DenarioPrice)
+	sent += scraper.sendValues(scraper.reserveURL, scraper.reserveAuthKey, reserves, DENARIO_RESERVE_FIELD, DENARIO_RESERVE_TIME_FIELD, DenarioReserve)
 	if sent == 0 {
 		return fmt.Errorf("no values for %d prices and %d reserves", len(prices), len(reserves))
 	}
 	return nil
 }
 
-func (scraper *DenarioScraper) sendValues(baseURL string, assets []string, field, timeField string, t dataType) (sent int) {
+func (scraper *DenarioScraper) sendValues(baseURL, authKey string, assets []string, field, timeField string, t dataType) (sent int) {
 	for _, asset := range assets {
-		value, valueTime, err := scraper.getValue(baseURL+"/"+asset, field, timeField)
+		value, valueTime, err := scraper.getValue(baseURL+"/"+asset, authKey, field, timeField)
 		if err != nil {
 			log.Errorf("get Denario %s for %s: %v", field, asset, err)
 			continue
@@ -164,14 +173,14 @@ func (scraper *DenarioScraper) sendValues(baseURL string, assets []string, field
 	return
 }
 
-func (scraper *DenarioScraper) getValue(url string, field, timeField string) (float64, time.Time, error) {
+func (scraper *DenarioScraper) getValue(url, authKey string, field, timeField string) (float64, time.Time, error) {
 	var valueTime time.Time
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return 0, valueTime, err
 	}
-	req.Header.Set("X-AUTH-TOKEN", scraper.authKey)
+	req.Header.Set("X-AUTH-TOKEN", authKey)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := scraper.httpClient.Do(req)
