@@ -30,6 +30,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -52,6 +54,8 @@ jobs:
     environment: lumina-infra-testnet
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
 
       - name: Get Short Commit Hash
         run: |
@@ -81,21 +85,20 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@fa648b43de3d4d023bcb3f89ed6940096949c419 # v2
 
-      - name: Build and Tag Docker image
+      # ECR tags are immutable, so an image that is already there is skipped
+      - name: Build and push image to AWS ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: commit-hash-${{ env.COMMIT_HASH }}
         run: |
-          docker build -f build/Dockerfile-luminaDataFeeder -t ${ECR_REGISTRY}/lumina/decentral-data-feeder:${IMAGE_TAG} .
-
-      - name: Push image to AWS ECR
-        env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          IMAGE_TAG: commit-hash-${{ env.COMMIT_HASH }}
-        run: |
-          docker push ${ECR_REGISTRY}/lumina/decentral-data-feeder:${IMAGE_TAG}
-          echo "Pushed image to AWS ECR:"
-          echo "  ${ECR_REGISTRY}/lumina/decentral-data-feeder:${IMAGE_TAG}"
+          IMAGE="${ECR_REGISTRY}/lumina/decentral-data-feeder:${IMAGE_TAG}"
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "$IMAGE already exists in ECR, skipping build and push"
+            exit 0
+          fi
+          docker build -f build/Dockerfile-luminaDataFeeder -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "Pushed $IMAGE"
 
       # Short-lived token from the lumina-infra GitHub App, limited to lumina-infra contents
       - name: Create lumina-infra app token
@@ -154,7 +157,18 @@ jobs:
           if ! git diff --quiet; then
             git add helmcharts/data-feeders-aws/${FOLDER}/
             git commit -m "Deploy decentral-data-feeder (${FOLDER}) to testnet (commit-hash-${{ env.COMMIT_HASH }})"
-            git push origin HEAD:master
+            for attempt in 1 2 3 4 5; do
+              if git push origin HEAD:master; then
+                break
+              fi
+              if [ "$attempt" -eq 5 ]; then
+                echo "::error::Push to lumina-infra still rejected after 5 attempts"
+                exit 1
+              fi
+              echo "Push rejected (lumina-infra master moved), rebasing and retrying (attempt $attempt)"
+              sleep $((attempt * 5))
+              git pull --rebase origin master
+            done
             echo "Pushed updates to lumina-infra. ArgoCD will sync ${FOLDER} testnet feeders automatically."
           else
             echo "No changes to commit"
