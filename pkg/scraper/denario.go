@@ -87,17 +87,19 @@ func NewDenarioScraper() *DenarioScraper {
 	scraper.dataChannel = make(chan []byte)
 	scraper.updateDoneChannel = make(chan bool)
 
+	// The scraper runs in one process with other scrapers, so misconfiguration must not exit:
+	// a missing token only disables its endpoint, and a failed config load is retried.
 	// The price and reserve APIs take different tokens.
 	if scraper.priceAuthKey == "" {
-		log.Fatal("DENARIO_AUTH_KEY is not set.")
+		log.Error("DENARIO_AUTH_KEY is not set. Denario prices are disabled.")
 	}
 	if scraper.reserveAuthKey == "" {
-		log.Fatal("DENARIO_RESERVE_AUTH_KEY is not set.")
+		log.Error("DENARIO_RESERVE_AUTH_KEY is not set. Denario reserves are disabled.")
 	}
 
 	err = scraper.updateConfig(DENARIO_CONFIG_PATH)
 	if err != nil {
-		log.Fatal("Could not load configuration file: ", err)
+		log.Errorf("Could not load Denario configuration file: %v. Retrying on next update.", err)
 	}
 
 	go scraper.mainLoop()
@@ -141,9 +143,21 @@ func (scraper *DenarioScraper) UpdateValues() error {
 
 	log.Info("update values for Denario.............")
 	prices, reserves := scraper.getAssets()
+	if len(prices) == 0 && len(reserves) == 0 {
+		// The initial config load failed; don't wait for the config ticker.
+		if err := scraper.updateConfig(DENARIO_CONFIG_PATH); err != nil {
+			return fmt.Errorf("no Denario configuration loaded: %w", err)
+		}
+		prices, reserves = scraper.getAssets()
+	}
 
-	sent := scraper.sendValues(scraper.priceURL, scraper.priceAuthKey, prices, DENARIO_PRICE_FIELD, DENARIO_PRICE_TIME_FIELD, DenarioPrice)
-	sent += scraper.sendValues(scraper.reserveURL, scraper.reserveAuthKey, reserves, DENARIO_RESERVE_FIELD, DENARIO_RESERVE_TIME_FIELD, DenarioReserve)
+	sent := 0
+	if scraper.priceAuthKey != "" {
+		sent += scraper.sendValues(scraper.priceURL, scraper.priceAuthKey, prices, DENARIO_PRICE_FIELD, DENARIO_PRICE_TIME_FIELD, DenarioPrice)
+	}
+	if scraper.reserveAuthKey != "" {
+		sent += scraper.sendValues(scraper.reserveURL, scraper.reserveAuthKey, reserves, DENARIO_RESERVE_FIELD, DENARIO_RESERVE_TIME_FIELD, DenarioReserve)
+	}
 	if sent == 0 {
 		return fmt.Errorf("no values for %d prices and %d reserves", len(prices), len(reserves))
 	}

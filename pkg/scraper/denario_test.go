@@ -240,6 +240,24 @@ func TestDenarioUsesSeparateAuthKeys(t *testing.T) {
 	}
 }
 
+// A missing token disables only its endpoint; the other one keeps being scraped.
+func TestDenarioMissingAuthKeyDisablesOnlyItsEndpoint(t *testing.T) {
+	server := fakeDenarioAPI(t, map[string]string{
+		"/price/goldcoin/latest/CHF": `{"priceAsk": 3120.55}`,
+		"/reserve/goldcoins":         `{"amountOunces": 1520.25}`,
+	})
+	scraper := testDenarioScraper(server, []string{"goldcoin/latest/CHF"}, []string{"goldcoins"})
+	scraper.reserveAuthKey = ""
+
+	if err := scraper.UpdateValues(); err != nil {
+		t.Fatalf("UpdateValues: %v", err)
+	}
+	got := sentDenarioQuotes(t, scraper)
+	if len(got) != 1 || got["goldcoin/latest/CHF"].Value != 3120.55 {
+		t.Errorf("sent %+v, want only goldcoin/latest/CHF", got)
+	}
+}
+
 func TestDenarioConfigFile(t *testing.T) {
 	c := readDenarioConfigFile(t)
 	if len(c.Prices) == 0 {
