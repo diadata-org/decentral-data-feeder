@@ -33,14 +33,21 @@ jobs:
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@fa648b43de3d4d023bcb3f89ed6940096949c419 # v2
 
+      # ECR tags are immutable, so an image that is already there (e.g. from an
+      # earlier attempt of this run) is skipped
       - name: Build and push image to AWS ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ env.RELEASE_TAG }}
         run: |
-          docker build -f build/Dockerfile-luminaDataFeeder -t ${ECR_REGISTRY}/lumina/decentral-data-feeder:${{ env.RELEASE_TAG }} .
-          docker push ${ECR_REGISTRY}/lumina/decentral-data-feeder:${{ env.RELEASE_TAG }}
-          echo "Pushed image to AWS ECR:"
-          echo "  ${ECR_REGISTRY}/lumina/decentral-data-feeder:${{ env.RELEASE_TAG }}"
+          IMAGE="${ECR_REGISTRY}/lumina/decentral-data-feeder:${IMAGE_TAG}"
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "$IMAGE already exists in ECR, skipping build and push"
+            exit 0
+          fi
+          docker build -f build/Dockerfile-luminaDataFeeder -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "Pushed $IMAGE"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
