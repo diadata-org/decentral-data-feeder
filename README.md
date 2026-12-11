@@ -149,6 +149,20 @@ To learn about DIA's oracle stacks, you can visit our documentation [here](https
 
 To report bugs or suggest enhancements, you can create a [Github Issue](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/creating-an-issue) in the repository.
 
+## CI/CD Workflows
+
+| Trigger | Workflow | Action |
+|---------|----------|--------|
+| PR opened/updated | pr-pipeline | Lint only |
+| Label `deploy-testnet-twelvedata` | pr-deploy-testnet | Build `commit-hash-<sha>`, update testnet feeders 201, 204-207 |
+| Label `deploy-testnet-particula` | pr-deploy-testnet | Build `commit-hash-<sha>`, update testnet feeders 401-405 |
+| Label `deploy-testnet-rwaws` | pr-deploy-testnet | Build `commit-hash-<sha>`, update testnet feeder 501 |
+| Manual run (Actions tab) | pr-deploy-testnet | Same as the labels, for the chosen target and branch |
+| Merge to master | master-pipeline | Build `commit-hash-<sha>`, update mainnet feeders 202, 203 |
+| Release `vX.Y.Z` published | release-pipeline | Push `vX.Y.Z` to AWS ECR and `X.Y.Z` to Docker Hub |
+
+Jobs that build images or update feeders wait for maintainer approval. ECR tags are immutable, so re-running a job skips images that already exist.
+
 ## Contribution Guidelines
 
 Coming soon...
