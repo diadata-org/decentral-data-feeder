@@ -15,6 +15,7 @@ const (
 	RWAWS      = "RWAWS"
 	XLSD       = "xlsd"
 	DENARIO    = "Denario"
+	BITFLOW    = "Bitflow"
 )
 
 var log *logrus.Logger
@@ -51,6 +52,8 @@ func sourceFromString(s string) (string, bool) {
 		return XLSD, true
 	case DENARIO:
 		return DENARIO, true
+	case BITFLOW:
+		return BITFLOW, true
 	}
 	return "", false
 }

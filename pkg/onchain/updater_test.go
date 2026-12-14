@@ -1,9 +1,13 @@
 package onchain
 
 import (
+	"encoding/json"
 	"math/big"
 	"testing"
 	"time"
+
+	"github.com/diadata-org/decentral-data-feeder/pkg/scraper"
+	"github.com/diadata-org/decentral-data-feeder/pkg/utils"
 )
 
 func TestCollect(t *testing.T) {
@@ -50,5 +54,45 @@ func TestCollect(t *testing.T) {
 				t.Fatalf("got value %v time %v, want %v %v", state.values[0], state.pending["k"].sourceTime, tt.value, tt.sourceTime)
 			}
 		})
+	}
+}
+
+// A Bitflow quote is marshalled by the source and unmarshalled by the updater.
+// The same poll must not be published twice, and an unchanged price observed
+// at a later poll must be.
+func TestCollectBitflowQuote(t *testing.T) {
+	poll := time.Date(2026, 12, 11, 8, 0, 0, 123456789, time.UTC)
+	state := updaterState{
+		lastPublished: make(map[string]publishedValue),
+		pending:       make(map[string]publishedValue),
+	}
+
+	collectQuote := func(sent scraper.BitflowQuote) {
+		data, err := json.Marshal(sent)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		var quote scraper.BitflowQuote
+		if err := json.Unmarshal(data, &quote); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		collect(&state, quote.Key, utils.ScaleFloat(quote.Value, 8), quote.Time)
+	}
+
+	collectQuote(scraper.BitflowQuote{Key: "sBTC/USD", Value: 46891.98, Time: poll, Height: 100, Pools: 2})
+	if len(state.keys) != 1 || state.values[0].Cmp(big.NewInt(4689198000000)) != 0 {
+		t.Fatalf("collected %v %v, want sBTC/USD scaled to 8 decimals", state.keys, state.values)
+	}
+	state.lastPublished["sBTC/USD"] = state.pending["sBTC/USD"]
+	state.keys, state.values = nil, nil
+
+	collectQuote(scraper.BitflowQuote{Key: "sBTC/USD", Value: 46891.98, Time: poll, Height: 100, Pools: 2})
+	if len(state.keys) != 0 {
+		t.Fatal("the same quote was collected twice")
+	}
+
+	collectQuote(scraper.BitflowQuote{Key: "sBTC/USD", Value: 46891.98, Time: poll.Add(time.Minute), Height: 101, Pools: 2})
+	if len(state.keys) != 1 {
+		t.Fatal("an unchanged value at a newer poll was not collected")
 	}
 }
