@@ -354,7 +354,7 @@ func TestBitflowConfigFile(t *testing.T) {
 	for _, group := range config.Groups {
 		keys = append(keys, group.Key+":"+group.Method)
 	}
-	want := "sBTC/USD:median,stSTX/USD:median"
+	want := "sBTC/USD:median,stSTX/USD:median,WELSH/USD:median,VELAR/USD:median,ALEX/USD:median"
 	if got := strings.Join(keys, ","); got != want {
 		t.Fatalf("groups = %s, want %s", got, want)
 	}
@@ -392,6 +392,13 @@ func TestBitflowConfigValidation(t *testing.T) {
 	}
 	if err := valid().Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
+	}
+	for _, kind := range []string{models.BitflowKindXYK, models.BitflowKindVelar, models.BitflowKindAlex} {
+		config := valid()
+		config.Groups[0].Pools[0].Kind = kind
+		if err := config.Validate(); err != nil {
+			t.Fatalf("kind %s rejected: %v", kind, err)
+		}
 	}
 
 	tests := []struct {
@@ -556,6 +563,10 @@ func TestBitflowUpdateValuesOnFixtures(t *testing.T) {
 		"stSTX/USD": {Value: fixtureMidStstxStx * testSTX, Pools: 1},
 		// The legs imply about 1.0004; the key carries USDC/USD itself.
 		"USDCx/USD": {Value: testUSDC, Pools: 2},
+		"WELSH/USD": {Value: 22706013683.0 / 62430575708979.0 * testSTX, Pools: 1},
+		"VELAR/USD": {Value: 12823178456.0 / 23876864190435.0 * testSTX, Pools: 1},
+		// STX is token X of the ALEX pool, so the price is inverted.
+		"ALEX/USD": {Value: 15499128230877.0 / 3380999893136265.0 * testSTX, Pools: 1},
 	}
 
 	got := sentBitflowQuotes(t, scraper)
@@ -1006,10 +1017,10 @@ func TestBitflowShippedConfigOnFixtures(t *testing.T) {
 		t.Fatalf("UpdateValues: %v", err)
 	}
 	got := sentBitflowQuotes(t, scraper)
-	if len(got) != 2 {
-		t.Fatalf("sent %v, want 2 quotes", got)
+	if len(got) != 5 {
+		t.Fatalf("sent %v, want 5 quotes", got)
 	}
-	for _, key := range []string{"sBTC/USD", "stSTX/USD"} {
+	for _, key := range []string{"sBTC/USD", "stSTX/USD", "WELSH/USD", "VELAR/USD", "ALEX/USD"} {
 		if quote, ok := got[key]; !ok || quote.Value <= 0 {
 			t.Fatalf("%s not sent: %v", key, got)
 		}

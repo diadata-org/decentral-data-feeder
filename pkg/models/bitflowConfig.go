@@ -11,6 +11,8 @@ import (
 const (
 	BitflowKindDLMM     = "dlmm"
 	BitflowKindXYK      = "xyk"
+	BitflowKindVelar    = "velarclassic"
+	BitflowKindAlex     = "alex"
 	BitflowMethodMedian = "median"
 	BitflowMethodPeg    = "peg"
 	BitflowPricedX      = "x"
@@ -122,7 +124,9 @@ func (c BitflowConfig) Validate() error {
 			if p.PoolID == "" {
 				return fmt.Errorf("bitflow config: %s: pool without PoolID", g.Key)
 			}
-			if p.Kind != BitflowKindDLMM && p.Kind != BitflowKindXYK {
+			switch p.Kind {
+			case BitflowKindDLMM, BitflowKindXYK, BitflowKindVelar, BitflowKindAlex:
+			default:
 				return fmt.Errorf("bitflow config: %s: unsupported Kind %q", p.PoolID, p.Kind)
 			}
 			if p.PricedIs != BitflowPricedX && p.PricedIs != BitflowPricedY {

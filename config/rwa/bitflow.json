@@ -22,6 +22,27 @@
         {"PoolID": "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-ststx-stx-v-1-bps-1", "Kind": "dlmm",
          "PricedIs": "x", "DecimalsX": 6, "DecimalsY": 6, "Base": "STX", "DepthBand": 0.02, "MinDepthUSD": 25000}
       ]
+    },
+    {
+      "Key": "WELSH/USD", "MinPools": 1,
+      "Pools": [
+        {"PoolID": "SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR.xyk-pool-welsh-stx-v-1-1", "Kind": "xyk",
+         "PricedIs": "x", "DecimalsX": 6, "DecimalsY": 6, "Base": "STX", "DepthBand": 0.02, "MinDepthUSD": 20}
+      ]
+    },
+    {
+      "Key": "VELAR/USD", "MinPools": 1,
+      "Pools": [
+        {"PoolID": "SP1Y5YSTAHZ88XYK1VPDH24GY0HPX5J4JECTMY4A1.velar-stx", "Kind": "velarclassic",
+         "PricedIs": "x", "DecimalsX": 6, "DecimalsY": 6, "Base": "STX", "DepthBand": 0.02, "MinDepthUSD": 10}
+      ]
+    },
+    {
+      "Key": "ALEX/USD", "MinPools": 1,
+      "Pools": [
+        {"PoolID": "SP102V8P0F7JX67ARQ77WEA3D3CFB5XW39REDT0AM.amm-pool-v2-01::13", "Kind": "alex",
+         "PricedIs": "y", "DecimalsX": 8, "DecimalsY": 8, "Base": "STX", "DepthBand": 0.02, "MinDepthUSD": 150}
+      ]
     }
   ]
 }

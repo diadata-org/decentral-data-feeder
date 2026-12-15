@@ -358,7 +358,9 @@ func (poll *bitflowPoll) pricePool(pool models.BitflowPool) (float64, error) {
 			return 0, fmt.Errorf("bins: %w", errBins)
 		}
 		mid, bidY, askY, err = dlmmMidDepth(bins, pool)
-	case models.BitflowKindXYK:
+	case models.BitflowKindXYK, models.BitflowKindVelar, models.BitflowKindAlex:
+		// ALEX pools are constant product only at factor 1e8, which the API
+		// does not report. Check it on chain before pinning one.
 		mid, bidY, askY, err = cpmmMidDepth(record, pool)
 	default:
 		return 0, fmt.Errorf("unsupported kind %q", pool.Kind)
