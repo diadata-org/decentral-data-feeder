@@ -6,7 +6,7 @@
   },
   "Groups": [
     {
-      "Key": "sBTC/USD", "MinPools": 2,
+      "Key": "sBTC/USD", "MinPools": 1,
       "Pools": [
         {"PoolID": "SM1FKXGNZJWSTWDWXQZJNF7B5TV5ZB235JTCXYXKD.dlmm-pool-sbtc-usdcx-v-3-bps-10", "Kind": "dlmm",
          "PricedIs": "x", "DecimalsX": 8, "DecimalsY": 6, "Base": "USDC", "DepthBand": 0.02, "MinDepthUSD": 3000},

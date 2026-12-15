@@ -770,7 +770,9 @@ func TestBitflowMinPools(t *testing.T) {
 		record.PoolStatus = "disabled"
 		api.pools[poolStxSbtc] = record
 	})
-	scraper := testBitflowScraper(t, api, readBitflowConfigFile(t), defaultBases())
+	config := readBitflowConfigFile(t)
+	config.Groups[0].MinPools = 2
+	scraper := testBitflowScraper(t, api, config, defaultBases())
 
 	if err := scraper.UpdateValues(); err != nil {
 		t.Fatalf("UpdateValues: %v", err)
