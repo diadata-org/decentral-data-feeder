@@ -108,6 +108,7 @@ type BitflowScraper struct {
 
 	pollCount  int64
 	lastHeight map[string]int64
+	windows    map[string][]bitflowSample
 
 	now                func() time.Time
 	updateTicker       *utils.JitteredTicker
@@ -255,6 +256,12 @@ func (scraper *BitflowScraper) UpdateValues() error {
 		if !ok {
 			continue
 		}
+		if group.WindowSeconds > 0 {
+			value, ok = scraper.windowMedian(group, value, status.StateHeight, now)
+			if !ok {
+				continue
+			}
+		}
 
 		b, err := json.Marshal(BitflowQuote{Key: group.Key, Value: value, Time: now, Height: status.StateHeight, Pools: pools})
 		if err != nil {
@@ -270,6 +277,40 @@ func (scraper *BitflowScraper) UpdateValues() error {
 		return fmt.Errorf("%w for %d groups at state_height %d", errBitflowNoValues, len(config.Groups), status.StateHeight)
 	}
 	return nil
+}
+
+type bitflowSample struct {
+	time   time.Time
+	height int64
+	value  float64
+}
+
+// windowMedian records @value and returns the median of the group's window.
+// Nothing is published until the window spans half its length, so a restart
+// or a gated stretch cannot publish an unsmoothed value.
+func (scraper *BitflowScraper) windowMedian(group models.BitflowGroup, value float64, height int64, now time.Time) (float64, bool) {
+	if scraper.windows == nil {
+		scraper.windows = make(map[string][]bitflowSample)
+	}
+	window := time.Duration(group.WindowSeconds) * time.Second
+	samples := scraper.windows[group.Key]
+	for len(samples) > 0 && now.Sub(samples[0].time) > window {
+		samples = samples[1:]
+	}
+	if len(samples) == 0 || samples[len(samples)-1].height < height {
+		samples = append(samples, bitflowSample{time: now, height: height, value: value})
+	}
+	scraper.windows[group.Key] = samples
+
+	if span := now.Sub(samples[0].time); span < window/2 {
+		log.Infof("Bitflow %s: window holds %d values over %v, need %v", group.Key, len(samples), span.Truncate(time.Second), window/2)
+		return 0, false
+	}
+	values := make([]float64, len(samples))
+	for i, sample := range samples {
+		values[i] = sample.value
+	}
+	return median(values), true
 }
 
 type bitflowBaseResult struct {

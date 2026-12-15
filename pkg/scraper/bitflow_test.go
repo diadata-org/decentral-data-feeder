@@ -422,6 +422,7 @@ func TestBitflowConfigValidation(t *testing.T) {
 		{"unsupported kind", func(c *models.BitflowConfig) { c.Groups[0].Pools[0].Kind = "stableswap" }},
 		{"bad PricedIs", func(c *models.BitflowConfig) { c.Groups[0].Pools[0].PricedIs = "z" }},
 		{"MinPools zero", func(c *models.BitflowConfig) { c.Groups[0].MinPools = 0 }},
+		{"negative window", func(c *models.BitflowConfig) { c.Groups[0].WindowSeconds = -1 }},
 		{"MinPools above pool count", func(c *models.BitflowConfig) { c.Groups[0].MinPools = 2 }},
 		{"no depth band", func(c *models.BitflowConfig) { c.Groups[0].Pools[0].DepthBand = 0 }},
 		{"no minimum depth", func(c *models.BitflowConfig) { c.Groups[0].Pools[0].MinDepthUSD = 0 }},
@@ -563,10 +564,6 @@ func TestBitflowUpdateValuesOnFixtures(t *testing.T) {
 		"stSTX/USD": {Value: fixtureMidStstxStx * testSTX, Pools: 1},
 		// The legs imply about 1.0004; the key carries USDC/USD itself.
 		"USDCx/USD": {Value: testUSDC, Pools: 2},
-		"WELSH/USD": {Value: 22706013683.0 / 62430575708979.0 * testSTX, Pools: 1},
-		"VELAR/USD": {Value: 12823178456.0 / 23876864190435.0 * testSTX, Pools: 1},
-		// STX is token X of the ALEX pool, so the price is inverted.
-		"ALEX/USD": {Value: 15499128230877.0 / 3380999893136265.0 * testSTX, Pools: 1},
 	}
 
 	got := sentBitflowQuotes(t, scraper)
@@ -1017,12 +1014,94 @@ func TestBitflowShippedConfigOnFixtures(t *testing.T) {
 		t.Fatalf("UpdateValues: %v", err)
 	}
 	got := sentBitflowQuotes(t, scraper)
-	if len(got) != 5 {
-		t.Fatalf("sent %v, want 5 quotes", got)
+	if len(got) != 2 {
+		t.Fatalf("sent %v, want 2 quotes", got)
 	}
-	for _, key := range []string{"sBTC/USD", "stSTX/USD", "WELSH/USD", "VELAR/USD", "ALEX/USD"} {
+	for _, key := range []string{"sBTC/USD", "stSTX/USD"} {
 		if quote, ok := got[key]; !ok || quote.Value <= 0 {
 			t.Fatalf("%s not sent: %v", key, got)
 		}
 	}
+}
+
+// WELSH, VELAR and ALEX publish a time median, so the first poll only fills
+// their windows. Their pool prices are checked here without the window.
+func TestBitflowThinTokensOnFixtures(t *testing.T) {
+	api := newFixtureBitflowAPI(t)
+	config := readBitflowConfigFile(t)
+	for i := range config.Groups {
+		config.Groups[i].WindowSeconds = 0
+	}
+	scraper := testBitflowScraper(t, api, config, defaultBases())
+
+	if err := scraper.UpdateValues(); err != nil {
+		t.Fatalf("UpdateValues: %v", err)
+	}
+	got := sentBitflowQuotes(t, scraper)
+	want := map[string]float64{
+		"WELSH/USD": 22706013683.0 / 62430575708979.0 * testSTX,
+		"VELAR/USD": 12823178456.0 / 23876864190435.0 * testSTX,
+		// STX is token X of the ALEX pool, so the price is inverted.
+		"ALEX/USD": 15499128230877.0 / 3380999893136265.0 * testSTX,
+	}
+	for key, value := range want {
+		if quote, ok := got[key]; !ok || !near(quote.Value, value) || quote.Pools != 1 {
+			t.Errorf("%s = %v, want %v from 1 pool", key, got[key], value)
+		}
+	}
+}
+
+func TestBitflowWindowMedian(t *testing.T) {
+	api := newFakeBitflowAPI(t)
+	pool := usdcPool("a")
+	group := medianGroup("sBTC/USD", 1, pool)
+	group.WindowSeconds = 1200
+	config := models.BitflowConfig{Bases: testBases(), Groups: []models.BitflowGroup{group}}
+	scraper := testBitflowScraper(t, api, config, defaultBases())
+
+	now := bitflowTestNow
+	scraper.now = func() time.Time { return now }
+	height := int64(100)
+	step := func(seconds int, mid float64) {
+		now = now.Add(time.Duration(seconds) * time.Second)
+		height++
+		api.addPool(pool, mid, 10, 500000)
+		api.set(func() { api.status.StateHeight, api.status.ChainTip, api.hiroTip = height, height, height })
+	}
+	wantValue := func(mid float64) {
+		t.Helper()
+		if err := scraper.UpdateValues(); err != nil {
+			t.Fatalf("UpdateValues: %v", err)
+		}
+		if quote := sentBitflowQuotes(t, scraper)["sBTC/USD"]; !near(quote.Value, mid*testUSDC) || quote.Height != height {
+			t.Fatalf("sent %v at height %d, want %v at %d", quote.Value, quote.Height, mid*testUSDC, height)
+		}
+	}
+
+	// Nothing is sent until the window spans half its length, and a height is
+	// only counted once.
+	step(0, 47000)
+	assertNoValues(t, scraper, scraper.UpdateValues())
+	assertNoValues(t, scraper, scraper.UpdateValues())
+	if n := len(scraper.windows["sBTC/USD"]); n != 1 {
+		t.Fatalf("window holds %d values after two polls at one height, want 1", n)
+	}
+	step(300, 47000)
+	assertNoValues(t, scraper, scraper.UpdateValues())
+	step(300, 47000)
+	wantValue(47000)
+
+	// A price that doubles does not move the median until it has held for
+	// more than half the window.
+	step(300, 94000)
+	wantValue(47000)
+	assertNoValues(t, scraper, scraper.UpdateValues())
+	step(300, 94000)
+	wantValue(47000)
+	step(300, 94000)
+	wantValue(94000)
+
+	// After a gap longer than the window it has to fill again.
+	step(1300, 47000)
+	assertNoValues(t, scraper, scraper.UpdateValues())
 }

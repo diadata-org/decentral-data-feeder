@@ -36,12 +36,14 @@ type BitflowPool struct {
 }
 
 type BitflowGroup struct {
-	Key      string        `json:"Key"`
-	Method   string        `json:"Method"`
-	PegBase  string        `json:"PegBase"`
-	PegBand  float64       `json:"PegBand"`
-	MinPools int           `json:"MinPools"`
-	Pools    []BitflowPool `json:"Pools"`
+	Key      string  `json:"Key"`
+	Method   string  `json:"Method"`
+	PegBase  string  `json:"PegBase"`
+	PegBand  float64 `json:"PegBand"`
+	MinPools int     `json:"MinPools"`
+	// WindowSeconds > 0 publishes the median of the group's values over that window.
+	WindowSeconds int64         `json:"WindowSeconds"`
+	Pools         []BitflowPool `json:"Pools"`
 }
 
 type BitflowConfig struct {
@@ -99,6 +101,9 @@ func (c BitflowConfig) Validate() error {
 	for _, g := range c.Groups {
 		if g.MinPools < 1 {
 			return fmt.Errorf("bitflow config: %s: MinPools must be at least 1", g.Key)
+		}
+		if g.WindowSeconds < 0 {
+			return fmt.Errorf("bitflow config: %s: WindowSeconds must not be negative", g.Key)
 		}
 		if len(g.Pools) < g.MinPools {
 			return fmt.Errorf("bitflow config: %s: %d pools for MinPools %d", g.Key, len(g.Pools), g.MinPools)
