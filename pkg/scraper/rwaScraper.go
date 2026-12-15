@@ -100,6 +100,9 @@ type RWAWSScraper struct {
 	// Maximum time to wait for any ws message before considering the connection dead.
 	readTimeout time.Duration
 
+	// configMu guards the market config below, which updateConfig replaces while the message
+	// and publish loops read it.
+	configMu    sync.RWMutex
 	hkStocks    []string
 	usStocks    []string
 	fxTickers   []string
@@ -202,12 +205,14 @@ func NewRWAWSScraper(auth *bind.TransactOpts, contractAny any, chainId int64, so
 		readTimeout:         time.Duration(readTimeoutSec) * time.Second,
 	}
 
+	// Nothing here is fatal: other scrapers run in the same process.
 	if s.apiKey == "" {
-		log.Fatal("TWELVEDATA_API_KEY not set")
+		log.Error("TWELVEDATA_API_KEY not set. RWAWS scraper disabled.")
+		return s
 	}
 
 	if err := s.updateConfig(RAW_WS_CONFIG); err != nil {
-		log.Fatal("Could not load configuration file: ", err)
+		log.Errorf("Could not load RWAWS configuration file: %v. Retrying.", err)
 	}
 
 	s.heartbeatTicker = time.NewTicker(10 * time.Second)
@@ -265,8 +270,12 @@ func (scraper *RWAWSScraper) heartbeatLoop() {
 }
 
 func (scraper *RWAWSScraper) mainLoop() {
+	if !scraper.waitForConfig() {
+		return
+	}
 	if err := scraper.connectAndSubscribe(); err != nil {
-		log.Fatal("RWAWS connectAndSubscribe: ", err)
+		log.Errorf("RWAWS connectAndSubscribe: %v", err)
+		scraper.handleDisconnect()
 	}
 
 	scraper.configTicker = time.NewTicker(time.Duration(rwawsConfigUpdateSeconds) * time.Second)
@@ -296,6 +305,27 @@ func (scraper *RWAWSScraper) mainLoop() {
 			}
 		}
 	}
+}
+
+// waitForConfig retries loading the config until it has symbols, as subscribing needs them.
+// Returns false if the scraper was closed meanwhile.
+func (scraper *RWAWSScraper) waitForConfig() bool {
+	const maxBackoff = 5 * time.Minute
+	backoff := 30 * time.Second
+	for len(scraper.allSymbols()) == 0 {
+		select {
+		case <-scraper.ctx.Done():
+			return false
+		case <-scraper.closed:
+			return false
+		case <-time.After(backoff):
+		}
+		if err := scraper.updateConfig(RAW_WS_CONFIG); err != nil {
+			log.Errorf("RWAWS updateConfig: %v. Retrying in %v.", err, min(2*backoff, maxBackoff))
+		}
+		backoff = min(2*backoff, maxBackoff)
+	}
+	return true
 }
 
 func (scraper *RWAWSScraper) publishLoop() {
@@ -532,35 +562,40 @@ func (scraper *RWAWSScraper) handlePriceMessage(msg rwaWSMessage) error {
 		Currency:      msg.Currency,
 	}
 
+	scraper.configMu.RLock()
+	hkStocks, usStocks, usEtfs := scraper.hkStocks, scraper.usStocks, scraper.usEtfs
+	fxTickers, commodities, crypto := scraper.fxTickers, scraper.commodities, scraper.crypto
+	scraper.configMu.RUnlock()
+
 	switch {
-	case contains(scraper.hkStocks, msg.Symbol):
+	case contains(hkStocks, msg.Symbol):
 		quote.Type = Equities
 
 		if scraper.applyMarketStatus(msg, &quote) {
 			return nil
 		}
 
-	case contains(scraper.usStocks, msg.Symbol):
+	case contains(usStocks, msg.Symbol):
 		quote.Type = Equities
 
 		if scraper.applyMarketStatus(msg, &quote) {
 			return nil
 		}
 
-	case contains(scraper.usEtfs, msg.Symbol):
+	case contains(usEtfs, msg.Symbol):
 		quote.Type = ETF
 
 		if scraper.applyMarketStatus(msg, &quote) {
 			return nil
 		}
 
-	case contains(scraper.fxTickers, msg.Symbol):
+	case contains(fxTickers, msg.Symbol):
 		quote.Type = Fiat
 
-	case contains(scraper.commodities, msg.Symbol):
+	case contains(commodities, msg.Symbol):
 		quote.Type = Commodities
 
-	case contains(scraper.crypto, msg.Symbol):
+	case contains(crypto, msg.Symbol):
 		quote.Type = Crypto
 
 	default:
@@ -703,7 +738,9 @@ func (scraper *RWAWSScraper) publishPendingBatch() {
 }
 
 func (scraper *RWAWSScraper) hasPriceDeviatedEnough(symbol string, oldPrice, newPrice float64) bool {
+	scraper.configMu.RLock()
 	threshold, hasThreshold := scraper.deviationThresholds[symbol]
+	scraper.configMu.RUnlock()
 	if !hasThreshold {
 		// any price change triggers update
 		return oldPrice != newPrice
@@ -754,6 +791,8 @@ func (scraper *RWAWSScraper) updateConfig(filename string) error {
 
 	oldSymbols := scraper.allSymbols()
 
+	// Not held across subscribeAll below, which reads the config through allSymbols.
+	scraper.configMu.Lock()
 	scraper.usStocks = c.US_Stocks
 	scraper.hkStocks = c.HK_Stocks
 	scraper.fxTickers = c.FX
@@ -761,14 +800,15 @@ func (scraper *RWAWSScraper) updateConfig(filename string) error {
 	scraper.commodities = c.Commodities
 	scraper.usEtfs = c.US_ETF
 	scraper.deviationThresholds = c.DeviationThresholds
+	scraper.configMu.Unlock()
 
 	log.Infof("RWAWS - loaded config: hkstocks=%d usstocks=%d fx=%d crypto=%d commodities=%d usetfs=%d",
-		getNumSymbols(scraper.hkStocks),
-		getNumSymbols(scraper.usStocks),
-		getNumSymbols(scraper.fxTickers),
-		getNumSymbols(scraper.crypto),
-		getNumSymbols(scraper.commodities),
-		getNumSymbols(scraper.usEtfs),
+		getNumSymbols(c.HK_Stocks),
+		getNumSymbols(c.US_Stocks),
+		getNumSymbols(c.FX),
+		getNumSymbols(c.Crypto),
+		getNumSymbols(c.Commodities),
+		getNumSymbols(c.US_ETF),
 	)
 
 	if len(oldSymbols) == 0 {
@@ -819,6 +859,9 @@ func (scraper *RWAWSScraper) allSymbols() []string {
 			out = append(out, v)
 		}
 	}
+
+	scraper.configMu.RLock()
+	defer scraper.configMu.RUnlock()
 
 	appendUnique(scraper.hkStocks)
 	appendUnique(scraper.usStocks)
