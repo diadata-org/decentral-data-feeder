@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/diadata-org/decentral-data-feeder/pkg/models"
@@ -37,6 +39,8 @@ type BeloQuote struct {
 
 type BeloScraper struct {
 	pairs              []string
+	configMu           sync.RWMutex
+	configLoaded       atomic.Bool
 	updateTicker       *utils.JitteredTicker
 	configUpdateTicker *time.Ticker
 	branchMarketConfig string
@@ -68,7 +72,8 @@ func NewBeloScraper() *BeloScraper {
 
 	err = scraper.updateConfig(BELO_CONFIG_PATH)
 	if err != nil {
-		log.Fatal("Could not load configuration file: ", err)
+		// Not fatal: other scrapers run in the same process. Retried on the next poll.
+		log.Errorf("Could not load Belo configuration file: %v. Retrying on next update.", err)
 	}
 
 	go scraper.mainLoop()
@@ -107,6 +112,11 @@ func (scraper *BeloScraper) mainLoop() {
 func (scraper *BeloScraper) UpdatePrices(url string) error {
 
 	log.Info("update prices for Belo.............")
+	if !scraper.configLoaded.Load() {
+		if err := scraper.updateConfig(BELO_CONFIG_PATH); err != nil {
+			return fmt.Errorf("no Belo configuration loaded: %w", err)
+		}
+	}
 	br, err := scraper.getPricesFromAPI(url)
 	if err != nil {
 		return err
@@ -147,9 +157,13 @@ func (scraper *BeloScraper) getPricesFromAPI(url string) (br []BeloResponse, err
 func (scraper *BeloScraper) normalizeBeloResponse(br []BeloResponse) ([]BeloQuote, error) {
 	var bq []BeloQuote
 
+	scraper.configMu.RLock()
+	pairs := scraper.pairs
+	scraper.configMu.RUnlock()
+
 	keyMap := make(map[string]struct{})
 	for _, r := range br {
-		if !slices.Contains(scraper.pairs, r.PairCode) {
+		if !slices.Contains(pairs, r.PairCode) {
 			continue
 		}
 		if _, ok := keyMap[r.PairCode]; !ok {
@@ -186,7 +200,11 @@ func (scraper *BeloScraper) updateConfig(filePath string) error {
 		return err
 	}
 
+	// Runs concurrently to the poll loop.
+	scraper.configMu.Lock()
 	scraper.pairs = beloConfig.Pairs
+	scraper.configMu.Unlock()
+	scraper.configLoaded.Store(true)
 	return nil
 }
 

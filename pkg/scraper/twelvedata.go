@@ -2,8 +2,11 @@ package scraper
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/diadata-org/decentral-data-feeder/pkg/models"
@@ -66,7 +69,9 @@ type TwelvedataScraper struct {
 	updateTicker       *utils.JitteredTicker
 	configUpdateTicker *time.Ticker
 	branchMarketConfig string
+	configMu           sync.RWMutex
 	stockSymbols       []string
+	configLoaded       atomic.Bool
 	stockMarketOpen    bool
 	fXTickers          []string
 	commodities        []string
@@ -100,7 +105,8 @@ func NewTwelvedataScraper() *TwelvedataScraper {
 	}
 	err = s.updateConfig(TWELVEDATA_CONFIG_PATH)
 	if err != nil {
-		log.Fatal("Could not load configuration file: ", err)
+		// Not fatal: other scrapers run in the same process. Retried on the next poll.
+		log.Errorf("Could not load Twelvedata configuration file: %v. Retrying on next update.", err)
 	}
 
 	s.dataChannel = make(chan []byte)
@@ -146,6 +152,15 @@ func (scraper *TwelvedataScraper) mainLoop() {
 
 // Update retrieves new coin information from the twelvedata API and stores it to influx
 func (scraper *TwelvedataScraper) UpdateQuotations() error {
+	if !scraper.configLoaded.Load() {
+		if err := scraper.updateConfig(TWELVEDATA_CONFIG_PATH); err != nil {
+			return fmt.Errorf("no Twelvedata configuration loaded: %w", err)
+		}
+	}
+	// Snapshot, as the config is replaced concurrently.
+	scraper.configMu.RLock()
+	stocks, fxTickers, commodities, etfs := scraper.stockSymbols, scraper.fXTickers, scraper.commodities, scraper.eTFs
+	scraper.configMu.RUnlock()
 
 	nyseHoliday, marketTime, err := isMarketTime()
 	if err != nil {
@@ -175,8 +190,8 @@ func (scraper *TwelvedataScraper) UpdateQuotations() error {
 	scraper.dataChannel <- quoteBytes
 
 	if scraper.stockMarketOpen {
-		log.Infof("Executing stock data update for %v symbols", getNumSymbols(scraper.stockSymbols))
-		for _, symbol := range scraper.stockSymbols {
+		log.Infof("Executing stock data update for %v symbols", getNumSymbols(stocks))
+		for _, symbol := range stocks {
 			if symbol == "" {
 				continue
 			}
@@ -226,8 +241,8 @@ func (scraper *TwelvedataScraper) UpdateQuotations() error {
 		log.Info("Stock market closed. No updates.")
 	}
 
-	log.Infof("Executing fx data update for %v symbols", getNumSymbols(scraper.fXTickers))
-	for _, ticker := range scraper.fXTickers {
+	log.Infof("Executing fx data update for %v symbols", getNumSymbols(fxTickers))
+	for _, ticker := range fxTickers {
 		if ticker == "" {
 			continue
 		}
@@ -268,8 +283,8 @@ func (scraper *TwelvedataScraper) UpdateQuotations() error {
 		scraper.dataChannel <- quoteBytes
 	}
 
-	log.Infof("Executing commodities data update for %v symbols.", getNumSymbols(scraper.commodities))
-	for _, ticker := range scraper.commodities {
+	log.Infof("Executing commodities data update for %v symbols.", getNumSymbols(commodities))
+	for _, ticker := range commodities {
 		if ticker == "" {
 			continue
 		}
@@ -319,8 +334,8 @@ func (scraper *TwelvedataScraper) UpdateQuotations() error {
 		scraper.dataChannel <- quoteBytes
 	}
 
-	log.Infof("Executing ETF data update for %v symbols", getNumSymbols(scraper.eTFs))
-	for _, ticker := range scraper.eTFs {
+	log.Infof("Executing ETF data update for %v symbols", getNumSymbols(etfs))
+	for _, ticker := range etfs {
 		if ticker == "" {
 			continue
 		}
@@ -457,10 +472,14 @@ func (scraper *TwelvedataScraper) updateConfig(filePath string) error {
 		return err
 	}
 
+	// Runs concurrently to the poll loop.
+	scraper.configMu.Lock()
 	scraper.stockSymbols = rwaConfig.Stocks
 	scraper.fXTickers = rwaConfig.FX
 	scraper.commodities = rwaConfig.Commodities
 	scraper.eTFs = rwaConfig.ETF
+	scraper.configMu.Unlock()
+	scraper.configLoaded.Store(true)
 
 	return nil
 }

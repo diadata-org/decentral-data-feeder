@@ -7,8 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -19,31 +20,55 @@ type GitHubContent struct {
 	Encoding string `json:"encoding"`
 }
 
-// readFile reads a gitcoin submission json file and returns the slice of items.
-func readFromFile(filename string) (data []byte, err error) {
-	var (
-		jsonFile *os.File
-	)
+var (
+	remoteConfigMu     sync.RWMutex
+	remoteConfigByFile = make(map[string]remoteConfigTarget)
+)
 
-	path := os.Getenv("GOPATH") + "/src/github.com/diadata-org/decentral-data-feeder/config/rwa/" + filename
-	jsonFile, err = os.Open(path)
-	if err != nil {
-		return
-	}
-	defer func() {
-		cerr := jsonFile.Close()
-		if err == nil {
-			err = cerr
-		}
-	}()
-
-	return io.ReadAll(jsonFile)
-
+// remoteConfigTarget is the GitHub location of a config file: repo as "owner/name", path as the
+// file path inside that repo.
+type remoteConfigTarget struct {
+	repo string
+	path string
 }
 
-func readFromRemote(filename string, branch string) (data []byte, err error) {
+// ConfigureRemoteConfigForFile sets where filename is read from. There are no defaults: if repo or
+// path is empty, ReadFile fails for filename.
+func ConfigureRemoteConfigForFile(filename string, repo string, path string) {
+	remoteConfigMu.Lock()
+	defer remoteConfigMu.Unlock()
+	remoteConfigByFile[filename] = remoteConfigTarget{
+		repo: normalizeGitHubRepo(repo),
+		path: strings.Trim(strings.TrimSpace(path), "/"),
+	}
+}
 
-	URL := "https://api.github.com/repos/diadata-org/decentral-data-feeder/contents/config/rwa/" + filename
+func getRemoteConfigForFile(filename string) (remoteConfigTarget, error) {
+	remoteConfigMu.RLock()
+	defer remoteConfigMu.RUnlock()
+
+	target, ok := remoteConfigByFile[filename]
+	if !ok {
+		return target, fmt.Errorf("no remote location configured for %s", filename)
+	}
+	if target.repo == "" || target.path == "" {
+		return target, fmt.Errorf("remote location for %s is incomplete: repository %q, path %q", filename, target.repo, target.path)
+	}
+	return target, nil
+}
+
+func normalizeGitHubRepo(repo string) string {
+	repo = strings.TrimSpace(repo)
+	repo = strings.TrimPrefix(repo, "https://")
+	repo = strings.TrimPrefix(repo, "http://")
+	repo = strings.TrimPrefix(repo, "www.")
+	repo = strings.TrimPrefix(repo, "github.com/")
+	repo = strings.Trim(repo, "/")
+	return repo
+}
+
+func readFromRemote(target remoteConfigTarget, branch string) (data []byte, err error) {
+	URL := "https://api.github.com/repos/" + target.repo + "/contents/" + target.path
 	if branch != "" {
 		URL += "?ref=" + url.QueryEscape(branch)
 	}
@@ -112,19 +137,17 @@ func readFromRemote(filename string, branch string) (data []byte, err error) {
 
 }
 
+// ReadFile reads filename from the GitHub location set by ConfigureRemoteConfigForFile, at branch
+// (empty: the repository's default branch). There is no local fallback.
 func ReadFile(filename string, branch string) ([]byte, error) {
-	jsonFile, err := readFromRemote(filename, branch)
+	target, err := getRemoteConfigForFile(filename)
 	if err != nil {
-		log.Errorf("Failed to read %s from remote config: %v", filename, err)
-		jsonFile, err = readFromFile(filename)
-		if err != nil {
-			log.Errorf("Failed to read %s from local config: %v", filename, err)
-			return nil, err
-		}
-		log.Infof("Read %s from local config", filename)
-	} else {
-		log.Infof("Read %s from remote config", filename)
+		return nil, err
 	}
-	return jsonFile, nil
-
+	data, err := readFromRemote(target, branch)
+	if err != nil {
+		return nil, fmt.Errorf("read %s from %s/%s (ref %q): %w", filename, target.repo, target.path, branch, err)
+	}
+	log.Infof("Read %s from %s/%s (ref %q)", filename, target.repo, target.path, branch)
+	return data, nil
 }

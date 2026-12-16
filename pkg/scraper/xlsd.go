@@ -2,8 +2,11 @@ package scraper
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/diadata-org/decentral-data-feeder/pkg/models"
@@ -33,6 +36,8 @@ type collateralRatio struct {
 
 type XLSDScraper struct {
 	tokens             []string
+	configMu           sync.RWMutex
+	configLoaded       atomic.Bool
 	updateTicker       *utils.JitteredTicker
 	configUpdateTicker *time.Ticker
 	branchMarketConfig string
@@ -71,7 +76,8 @@ func NewXLSDScraper() *XLSDScraper {
 
 	err = scraper.updateConfig(XLSD_CONFIG_PATH)
 	if err != nil {
-		log.Fatal("Could not load configuration file: ", err)
+		// Not fatal: other scrapers run in the same process. Retried on the next poll.
+		log.Errorf("Could not load XLSD configuration file: %v. Retrying on next update.", err)
 	}
 
 	go scraper.mainLoop()
@@ -110,6 +116,11 @@ func (scraper *XLSDScraper) mainLoop() {
 func (scraper *XLSDScraper) UpdatePrices(url string) error {
 
 	log.Info("update prices for XLSD.............")
+	if !scraper.configLoaded.Load() {
+		if err := scraper.updateConfig(XLSD_CONFIG_PATH); err != nil {
+			return fmt.Errorf("no XLSD configuration loaded: %w", err)
+		}
+	}
 	allTokens, err := getXLSD(url)
 	if err != nil {
 		return err
@@ -150,7 +161,11 @@ func (scraper *XLSDScraper) updateConfig(filePath string) error {
 		return err
 	}
 
+	// Runs concurrently to the poll loop.
+	scraper.configMu.Lock()
 	scraper.tokens = xlsdConfig.Tokens
+	scraper.configMu.Unlock()
+	scraper.configLoaded.Store(true)
 	return nil
 }
 
@@ -166,8 +181,12 @@ func (scraper *XLSDScraper) Close() error {
 
 // Restrict all tokens from API response to subset of tokens as given by config file.
 func (scraper *XLSDScraper) restrictToConfigTokens(allTokens []VToken) (tokens []VToken) {
+	scraper.configMu.RLock()
+	configTokens := scraper.tokens
+	scraper.configMu.RUnlock()
+
 	for _, token := range allTokens {
-		if slices.Contains(scraper.tokens, token.Symbol) {
+		if slices.Contains(configTokens, token.Symbol) {
 			tokens = append(tokens, token)
 		}
 	}

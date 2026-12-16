@@ -21,6 +21,33 @@ func main() {
 	// Set up blockchain connections and contracts.
 	deployedContract, conn, chainId, privateKey, auth := utils.SetupOnchain()
 
+	// Market configs are read from GitHub only. Unset variables make the respective scraper fail.
+	utils.ConfigureRemoteConfigForFile(
+		scraper.TWELVEDATA_CONFIG_PATH,
+		utils.Getenv("TWELVEDATA_CONFIG_GITHUB_REPOSITORY", ""),
+		utils.Getenv("TWELVEDATA_CONFIG_GITHUB_PATH", ""),
+	)
+	utils.ConfigureRemoteConfigForFile(
+		scraper.BELO_CONFIG_PATH,
+		utils.Getenv("BELO_CONFIG_GITHUB_REPOSITORY", ""),
+		utils.Getenv("BELO_CONFIG_GITHUB_PATH", ""),
+	)
+	utils.ConfigureRemoteConfigForFile(
+		scraper.XLSD_CONFIG_PATH,
+		utils.Getenv("XLSD_CONFIG_GITHUB_REPOSITORY", ""),
+		utils.Getenv("XLSD_CONFIG_GITHUB_PATH", ""),
+	)
+	utils.ConfigureRemoteConfigForFile(
+		scraper.DENARIO_CONFIG_PATH,
+		utils.Getenv("DENARIO_CONFIG_GITHUB_REPOSITORY", ""),
+		utils.Getenv("DENARIO_CONFIG_GITHUB_PATH", ""),
+	)
+	utils.ConfigureRemoteConfigForFile(
+		scraper.RAW_WS_CONFIG,
+		utils.Getenv("RWA_WS_CONFIG_GITHUB_REPOSITORY", ""),
+		utils.Getenv("RWA_WS_CONFIG_GITHUB_PATH", ""),
+	)
+
 	// Start collecting and pushing metrics.
 	metrics.StartMetrics(conn, privateKey, deployedContract, chainId)
 
