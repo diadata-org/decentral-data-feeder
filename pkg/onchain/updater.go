@@ -147,6 +147,18 @@ func OracleUpdateExecutor(
 					collect(&state, denarioQuote.Key, utils.ScaleFloat(denarioQuote.Value, decimalsOracleValue), denarioQuote.Time)
 				}
 
+			case scraper.BITFLOW:
+				var bitflowQuote scraper.BitflowQuote
+				err := json.Unmarshal(data, &bitflowQuote)
+				if err != nil {
+					log.Error("Unmarshal bitflow response: ", err)
+					continue
+				}
+				log.Infof("got bitflow %s -- %v -- %d pools at height %d -- %s", bitflowQuote.Key, bitflowQuote.Value, bitflowQuote.Pools, bitflowQuote.Height, bitflowQuote.Time.Format(time.RFC3339))
+				if bitflowQuote.Value > 0 {
+					collect(&state, bitflowQuote.Key, utils.ScaleFloat(bitflowQuote.Value, decimalsOracleValue), bitflowQuote.Time)
+				}
+
 			case scraper.BELO:
 
 				var beloQuote scraper.BeloQuote

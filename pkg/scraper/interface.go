@@ -23,6 +23,8 @@ func NewDataScraper(source string) DataScraper {
 		return NewXLSDScraper()
 	case DENARIO:
 		return NewDenarioScraper()
+	case BITFLOW:
+		return NewBitflowScraper()
 
 	default:
 		return nil
